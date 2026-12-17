@@ -9,7 +9,7 @@
     <meta name="twitter:card" content="summary">
     <meta name="twitter:site" content="@ACJ">
     <meta name="twitter:creator" content="@ACJ">
-    <meta name=viewport content="initial-scale=1.0,shrink-to-fit=no,user-scalable=no,width=device-width">
+    <meta name=viewport content="width=device-width, initial-scale=1.0">
     <meta property="fb:admins" content="509248955">
     <meta property="og:description" content="Website + domain name, 2016. Hommage to Gerhard Richter. Inspired by creative coding.">
     <meta property="og:image" content="https://zufarben.de/image.jpg">
@@ -25,9 +25,10 @@
     <link rel="help" href="https://github.com/acjbizar/zufarben.de">
     <link rel="manifest" href="https://zufarben.de/manifest.webmanifest">
     <style>
-        *{border:0;margin:0;overflow:hidden;outline:0;padding:0}
-        canvas{background:white;cursor:not-allowed;user-select:none}
-        html{background:#000}
+        html,body{height:100%;margin:0;overflow:hidden;background:#000;overscroll-behavior:none}
+        #content{bottom:0;cursor:not-allowed;left:0;overflow:hidden;position:fixed;right:0;top:0;user-select:none;-webkit-user-select:none}
+        #content div{position:absolute}
+        #content noscript{color:#fff;font:1rem sans-serif;left:0;position:absolute;right:0;text-align:center;top:1.5em}
     </style>
     <script type="application/ld+json">
         {
@@ -49,23 +50,194 @@
             "interactivityType": "expositive"
         }
     </script>
-    <script src="https://code.createjs.com/easeljs-0.8.2.min.js"></script>
-    <script src="https://code.createjs.com/tweenjs-0.6.1.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/1.18.2/TweenMax.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/1.18.2/plugins/EaselPlugin.min.js"></script>
 </head>
-<body id=top>
-<canvas id=content role=main width=512 height=256></canvas>
-<script async src="https://www.googletagmanager.com/gtag/js?id=UA-6227584-61"></script>
+<body id="top">
+<main id="content" role="img" aria-label="Animated eight by eight grid of independently changing colors">
+    <noscript>Requires JavaScript support.</noscript>
+</main>
 <script>
-    function init(){function a(e){h[e].append(TweenMax.to(s[e],3*Math.random()+.5,{easel:{tint:random_color()},delay:60*Math.random(),onComplete:a,onCompleteParams:[e]}))}createjs.Ticker.setFPS(60),createjs.Ticker.addEventListener("tick",function(){stage.update()}),stage.canvas.width=window.innerWidth,stage.canvas.height=window.innerHeight;for(var e=0,t=0,n=8,i=n,o=n,r=Math.ceil(stage.canvas.height/o),c=Math.ceil(stage.canvas.width/i),d=0,s=[],h=[];t<stage.canvas.height;){for(;e<stage.canvas.width;){d++,s[d]=new createjs.Shape;var g="#"+(16777215*Math.random()<<0).toString(16);s[d].graphics.beginFill(g).drawRect(e,t,c,r),stage.addChild(s[d]),s[d].cache(e,t,c,r),h[d]=new TimelineMax({delay:60*Math.random()}),a(d),e+=c}e=0,t+=r}}function random_color(){return 16777215*Math.random()<<0}window.onload=window.onresize=init;var stage=new createjs.Stage("content");
+    (function () {
+        "use strict";
 
-    window.dataLayer = window.dataLayer || [];
-    function gtag(){dataLayer.push(arguments);}
-    gtag('js', new Date());
+        var GRID = 8;
+        var WAIT = 60000;
+        var MIN_DURATION = 500;
+        var MAX_DURATION = 3500;
+        var MEAN_DURATION = (MIN_DURATION + MAX_DURATION) / 2;
+        var ACTIVE_FRACTION = MEAN_DURATION / (WAIT / 2 + MEAN_DURATION);
+        var MAX_FRAME_GAP = 250;
 
-    gtag('config', 'UA-6227584-61');
+        var content = document.getElementById("content");
+        var cells = [];
+        var lastTime = null;
+        var pending = null;
+        var requestFrame, cancelFrame;
 
+        if (window.requestAnimationFrame && window.cancelAnimationFrame) {
+            requestFrame = function (callback) { return window.requestAnimationFrame(callback); };
+            cancelFrame = function (id) { window.cancelAnimationFrame(id); };
+        } else {
+            requestFrame = function (callback) {
+                return window.setTimeout(function () { callback(new Date().getTime()); }, 1000 / 60);
+            };
+            cancelFrame = function (id) { window.clearTimeout(id); };
+        }
+
+        function randomColor() {
+            return Math.floor(Math.random() * 16777216);
+        }
+
+        function duration() {
+            return MIN_DURATION + Math.random() * (MAX_DURATION - MIN_DURATION);
+        }
+
+        function beginTransition(cell) {
+            cell.from = cell.to;
+            cell.to = randomColor();
+            cell.length = duration();
+            cell.elapsed = 0;
+            cell.transitioning = true;
+        }
+
+        function beginWait(cell) {
+            cell.from = cell.to;
+            cell.length = Math.random() * WAIT;
+            cell.elapsed = 0;
+            cell.transitioning = false;
+        }
+
+        function createCell(element) {
+            var cell = {
+                element: element,
+                from: randomColor(),
+                to: 0,
+                length: 0,
+                elapsed: 0,
+                transitioning: false,
+                painted: -1
+            };
+            cell.to = cell.from;
+
+            // Sample the stationary phase, not a new cycle. Intervals that
+            // are longer are proportionally more likely to contain time zero.
+            // Invert the length-weighted uniform CDF and choose a uniform age.
+            if (Math.random() < ACTIVE_FRACTION) {
+                cell.transitioning = true;
+                cell.to = randomColor();
+                cell.length = Math.sqrt(MIN_DURATION * MIN_DURATION +
+                    Math.random() * (MAX_DURATION * MAX_DURATION - MIN_DURATION * MIN_DURATION));
+            } else {
+                cell.length = Math.sqrt(Math.random()) * WAIT;
+            }
+            cell.elapsed = Math.random() * cell.length;
+            return cell;
+        }
+
+        function advance(cell, delta) {
+            // Consume elapsed active time, not a number of frames. No
+            // historical tween objects or callbacks are retained.
+            while (delta >= cell.length - cell.elapsed) {
+                delta -= cell.length - cell.elapsed;
+                if (cell.transitioning) {
+                    beginWait(cell);
+                } else {
+                    beginTransition(cell);
+                }
+            }
+            cell.elapsed += delta;
+        }
+
+        function colorAt(cell) {
+            if (!cell.transitioning) { return cell.to; }
+
+            var t = cell.elapsed / cell.length;
+            // Quadratic ease-out, the default easing family in the old engine.
+            t = 1 - (1 - t) * (1 - t);
+            var r = Math.round((cell.from >> 16 & 255) * (1 - t) + (cell.to >> 16 & 255) * t);
+            var g = Math.round((cell.from >> 8 & 255) * (1 - t) + (cell.to >> 8 & 255) * t);
+            var b = Math.round((cell.from & 255) * (1 - t) + (cell.to & 255) * t);
+            return r * 65536 + g * 256 + b;
+        }
+
+        function paint(cell) {
+            var color = colorAt(cell);
+            if (color !== cell.painted) {
+                cell.element.style.backgroundColor = "rgb(" + (color >> 16 & 255) + "," +
+                    (color >> 8 & 255) + "," + (color & 255) + ")";
+                cell.painted = color;
+            }
+        }
+
+        function resize() {
+            // Preserve the original ceil-to-CSS-pixel cell geometry.
+            var width = Math.ceil(content.clientWidth / GRID);
+            var height = Math.ceil(content.clientHeight / GRID);
+
+            for (var i = 0; i < cells.length; i++) {
+                var style = cells[i].element.style;
+                style.left = (i % GRID) * width + "px";
+                style.top = Math.floor(i / GRID) * height + "px";
+                style.width = width + "px";
+                style.height = height + "px";
+            }
+        }
+
+        function schedule() {
+            if (pending === null && !document.hidden) {
+                pending = requestFrame(frame);
+            }
+        }
+
+        function frame(time) {
+            pending = null;
+            if (document.hidden) {
+                lastTime = null;
+                return;
+            }
+
+            // Do not catch up rapidly after a suspended or very slow frame.
+            // Normal frames use real elapsed time, regardless of refresh rate.
+            var delta = lastTime === null ? 0 : Math.min(MAX_FRAME_GAP, Math.max(0, time - lastTime));
+            lastTime = time;
+
+            for (var i = 0; i < cells.length; i++) {
+                advance(cells[i], delta);
+                paint(cells[i]);
+            }
+            schedule();
+        }
+
+        function visibilityChanged() {
+            lastTime = null;
+            if (document.hidden) {
+                if (pending !== null) {
+                    cancelFrame(pending);
+                    pending = null;
+                }
+            } else {
+                schedule();
+            }
+        }
+
+        for (var i = 0; i < GRID * GRID; i++) {
+            var element = document.createElement("div");
+            content.appendChild(element);
+            var cell = createCell(element);
+            cells.push(cell);
+            paint(cell);
+        }
+
+        resize();
+        if (window.addEventListener) {
+            window.addEventListener("resize", resize, false);
+            document.addEventListener("visibilitychange", visibilityChanged, false);
+        } else if (window.attachEvent) {
+            window.attachEvent("onresize", resize);
+        } else {
+            window.onresize = resize;
+        }
+        schedule();
+    }());
 </script>
 </body>
 </html>
